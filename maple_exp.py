@@ -2999,6 +2999,8 @@ class ExpTracker:
                 self._seen[(e, p)] = max(self._seen.get((e, p), 0), weight)
         while len(self._seen) > 60:
             del self._seen[next(iter(self._seen))]
+        if self.req is not None and self._req_exact:
+            return                            # keep the recent evidence in case we need to relearn
         ests = [(e / (p / 100), self._rel_err(p), w) for (e, p), w in self._seen.items()]
         if self._prev_req:                    # the next level needs about as much or more
             ests = [x for x in ests if 0.98 <= x[0] / self._prev_req <= 2.5]
@@ -3016,8 +3018,6 @@ class ExpTracker:
             if not rivals or weight_of(best) >= 2 * weight_of(rivals[0]):
                 self.req = mid
             return
-        if self._req_exact:
-            return                            # straight from the EXP table: misreads can't move it
         current = group_of(self.req, 0.003)
         if 0.99 <= mid / self.req <= 1.01 or weight_of(best) < 1.5 * weight_of(current) + 1:
             if current:
