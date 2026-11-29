@@ -7,6 +7,7 @@ from tkinter import font as tkfont
 
 from PIL import Image, ImageDraw
 
+import ui_kit
 import ui_discreet
 from ui_gfx import (GOLD_BOTTOM, GOLD_TOP, INK, TEXT, TEXT_DIM, TEXT_FAINT, UP, DOWN, Gfx, rgb)
 
@@ -38,6 +39,13 @@ class Theme:
         self.tile_colors = ui_discreet.PAPER if discreet else ("#191c25", "#13151b")
         self.tile_text = ui_discreet.INK if discreet else TEXT
         self.tile_dim = ui_discreet.MUTED if discreet else TEXT_DIM
+        self.bg = ui_discreet.SHELL if discreet else ui_kit.BG
+        self.fg = ui_discreet.INK if discreet else ui_kit.FG
+        self.dim = ui_discreet.MUTED if discreet else ui_kit.DIM
+        self.faint = ui_discreet.MUTED if discreet else ui_kit.FAINT
+        self.accent = "#855408" if discreet else ui_kit.ACCENT
+        self.caption = "#526e83" if discreet else INK
+        self.caption_text = "#ffffff" if discreet else TEXT_DIM
         self.fam = ({"regular": "Manrope", "semibold": "Manrope SemiBold", "bold": "Manrope Bold",
                      "extra": "Manrope ExtraBold"} if own_fonts else
                     {k: fallback(f, "normal")[0] for k, f in (("regular", "Segoe UI"), ("semibold", "Segoe UI Semibold"),
@@ -237,7 +245,8 @@ class Pill(tk.Canvas):
         tw = self.t.font("semibold", 12).measure(text)
         w, h = tw + g.px(40), g.px(self.H)
         self.configure(width=w)
-        body = g.panel(w, h, self.H / 2, "#1c1f28", "#161920", 0.10)
+        colors = ui_discreet.PAPER if self.t.discreet else ("#1c1f28", "#161920")
+        body = g.panel(w, h, self.H / 2, *colors, 0.10)
         d = g.px(8)
         dot = Image.new("RGBA", (d * 3, d * 3), (0, 0, 0, 0))
         if glows:
@@ -247,7 +256,7 @@ class Pill(tk.Canvas):
         self.itemconfigure(self._img, image=self._photos[0])
         self.itemconfigure(self._dot, image=self._photos[1])
         self.coords(self._dot, g.px(14) - d, h / 2 - d * 1.5)
-        self.itemconfigure(self._txt, text=text)
+        self.itemconfigure(self._txt, text=text, fill=self.t.tile_text)
         self.coords(self._txt, g.px(14) + d + g.px(8), h / 2 + 1)
 
 

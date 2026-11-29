@@ -511,6 +511,14 @@ if m.PLATFORM.name == "Windows":
     check("upgrading keeps the original appearance", not skin.on and not app.theme.discreet)
     skin.toggle()
     sw.update()
+    sw = app.settings_win
+    skin = next(w for w in widgets(sw) if isinstance(w, ui_main.Toggle) and w.text.startswith("Discreet Mode"))
+    check("Settings follows the classic window palette", sw["bg"] == app.theme.shell)
+    before_news = set(root.winfo_children())
+    m.App._whats_new(app, ["Test release notes"], None)
+    news = next(w for w in set(root.winfo_children()) - before_news if isinstance(w, m.tk.Toplevel) and w.title() == "What's new")
+    check("Release notes follow the classic palette", news["bg"] == app.theme.shell)
+    news.destroy()
     check("Discreet Mode is saved and redraws the overlay in place",
           app.theme.discreet and m.load_config()["discreet_mode"] and app.view["bg"] != original_bg
           and app.session is session and app.log_tree is tree and tree.selection() == selection)
@@ -521,6 +529,7 @@ if m.PLATFORM.name == "Windows":
     app.view.set_compact(app.compact, app.cfg["compact_shape"])
     skin.toggle()
     sw.update()
+    sw = app.settings_win
     check("turning the skin off restores the original overlay and leaves the open log intact",
           not app.theme.discreet and not m.load_config()["discreet_mode"] and app.view["bg"] == original_bg
           and app.session is session and app.log_tree is tree and tree.selection() == selection)
