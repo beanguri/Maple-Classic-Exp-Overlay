@@ -5388,6 +5388,9 @@ class App:
                 self._style_log()
                 self._style_frame()
                 save_config(self.cfg)
+                for window in self.root.winfo_children():
+                    if isinstance(window, tk.Toplevel):
+                        window.event_generate("<<OverlayThemeChanged>>")
                 self.root.after_idle(self._reopen_settings)
             discreet.trace_add("write", change_skin)
         transparency = tk.IntVar(value=int(self.cfg["transparency"]))
@@ -5864,16 +5867,19 @@ class App:
     def _whats_new(self, notes, then):
         """After an update: a few plain lines on what changed, in one or more pages (see WHATS_NEW).
         Shown once per version."""
-        th = self.theme
         pages = notes if notes and not isinstance(notes[0], str) else ((None, None, tuple(notes)),)
         w = self._small_window("What's new", then)
         body = tk.Frame(w, bg=self.theme.bg)
         body.pack(anchor="w")
         w._pictures = []                                  # (kept, or tk drops them)
+        page = 0
 
         def show(n, size=0):
             """Page n, its pictures at the first width in PICTURE_WIDTHS (then smaller, and finally none)
             if the page would be taller than the screen."""
+            nonlocal page
+            page = n
+            th = self.theme
             for child in body.winfo_children():
                 child.destroy()
             w._pictures.clear()
@@ -5904,6 +5910,13 @@ class App:
             w.update_idletasks()
             if w.winfo_reqheight() > w.winfo_screenheight() - th.px(80) and size < len(PICTURE_WIDTHS) - 1:
                 show(n, size + 1)
+        def refresh_theme(_):
+            w.configure(bg=self.theme.bg)
+            body.configure(bg=self.theme.bg)
+            PLATFORM.style_window(w, self.theme.caption, self.theme.caption_text)
+            show(page)
+
+        w.bind("<<OverlayThemeChanged>>", refresh_theme)
         show(0)
 
     def _ask_to_share(self):
