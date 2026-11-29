@@ -4759,6 +4759,8 @@ class App:
                          log=self.toggle_log, start=self.toggle, reset=self.reset, logging=self._logging_clicked,
                          best=self.open_best_maps, menu=self._open_menu, details=self._details_changed,
                          no_reset=self.set_no_reset)
+        if PLATFORM.name == "Windows":
+            callbacks["discreet"] = lambda: self._set_discreet_mode(not self.theme.discreet)
         self.view = self.main = MainView(self.root, self.theme, callbacks, details=bool(self.cfg.get("details")),
                                          bg=self.theme.shell)
         self.view.grid(row=0, column=0, sticky="n")
@@ -4771,6 +4773,18 @@ class App:
         self.view.show(message=self.status.get())
         self._show_skip_log()
         self._show_no_reset()
+
+    def _set_discreet_mode(self, enabled):
+        self.cfg["discreet_mode"] = enabled
+        self._build_view()
+        self._style_log()
+        self._style_frame()
+        save_config(self.cfg)
+        for window in self.root.winfo_children():
+            if isinstance(window, tk.Toplevel):
+                window.event_generate("<<OverlayThemeChanged>>")
+        if self.settings_win and self.settings_win.winfo_exists():
+            self.root.after_idle(self._reopen_settings)
 
     def _style_frame(self):
         """The title bar in the overlay's colours. (Windows resets it when the frame changes, e.g. when the
@@ -5382,17 +5396,7 @@ class App:
             discreet = tk.BooleanVar(value=self.theme.discreet)
             self._switch(body, "Discreet Mode (classic game HUD)", discreet).pack(anchor="w", pady=(0, px(8)))
 
-            def change_skin(*_):
-                self.cfg["discreet_mode"] = discreet.get()
-                self._build_view()
-                self._style_log()
-                self._style_frame()
-                save_config(self.cfg)
-                for window in self.root.winfo_children():
-                    if isinstance(window, tk.Toplevel):
-                        window.event_generate("<<OverlayThemeChanged>>")
-                self.root.after_idle(self._reopen_settings)
-            discreet.trace_add("write", change_skin)
+            discreet.trace_add("write", lambda *_: self._set_discreet_mode(discreet.get()))
         transparency = tk.IntVar(value=int(self.cfg["transparency"]))
         line = tk.Frame(body, bg=self.theme.bg)
         line.pack(fill="x")

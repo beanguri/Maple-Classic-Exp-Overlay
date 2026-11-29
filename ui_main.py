@@ -743,6 +743,11 @@ class MainView(tk.Frame):
         self.pill.grid(row=0, column=0, sticky="w")
         icons = tk.Frame(head, bg=bg)
         icons.grid(row=0, column=1, sticky="e")
+        if "discreet" in cb:
+            sun = Button(icons, theme, icon="sun-filled" if theme.discreet else "sun", kind="ghost",
+                         width=34, height=34, radius=10, command=cb["discreet"], bg=bg,
+                         tip="Turn Discreet Mode off" if theme.discreet else "Turn Discreet Mode on")
+            sun.pack(side="left", padx=(2, 0))
         self.settings_btn = Button(icons, theme, icon="gear", kind="ghost", width=34, height=34, radius=10, command=cb["settings"], tip="Settings", bg=bg)
         self.compact_btn = Button(icons, theme, icon="shrink", kind="ghost", width=34, height=34, radius=10, command=cb["compact"], tip="Compact mode", bg=bg)
         self.log_btn = Button(icons, theme, icon="list", kind="ghost", width=34, height=34, radius=10, command=cb["log"], tip="Open the log", bg=bg)
