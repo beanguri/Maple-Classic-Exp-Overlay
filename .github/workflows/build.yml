@@ -84,6 +84,7 @@ jobs:
       - name: Install Tesseract OCR
         run: choco install tesseract --version 5.5.0.20241111 -y --no-progress
       - name: Tests
+        shell: bash
         run: |
           python tests/test_logic.py
           python tests/test_screen.py
