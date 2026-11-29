@@ -3816,6 +3816,7 @@ LOG_VERSION = 4     # 2: mesos/hr from the mesos tracker; 3: class, seals and ru
                     # (a line's personal "note" needed no new version: it's one more optional field,
                     # which older versions leave alone and keep)
 NOTE_MAX = 4000     # characters in a note on a log line
+MAP_NAME_MAX = 200
 NOTE_MARK = "\u270e"            # shown in the log's Note column for lines that have one
 BACKUPS_KEPT = 7    # days of log backups kept (backups/ in the data folder)
 UNSAVED_MAX = 2000  # log changes kept in memory while the file can't be read (hours of play); then it's saved over
@@ -3941,7 +3942,7 @@ class AutoLog:
         if len(good) < len(entries):
             self._keep_copy(f"reading the EXP log: left out {len(entries) - len(good)} damaged lines")
         self.entries = good
-        self.aliases = {k: v for k, v in aliases.items() if isinstance(k, str) and isinstance(v, str)}
+        self.aliases = {k: v for k, v in aliases.items() if isinstance(k, str) and self._valid_map_name(v)}
         self.runs = [r for r in runs if isinstance(r, dict)]   # (only sealed ones are ever shared)
         if isinstance(data.get("install"), str) and re.fullmatch(r"[0-9a-f]{16}", data["install"]):
             self.install = data["install"]
@@ -3960,6 +3961,10 @@ class AutoLog:
             log_error(f"{what} (the file was copied to {backup.name})", exc)
 
     @staticmethod
+    def _valid_map_name(name):
+        return isinstance(name, str) and bool(name.strip()) and len(name) <= MAP_NAME_MAX
+
+    @staticmethod
     def _valid(e):
         """An entry with everything the log needs, each of the right kind, as the overlay writes
         them. Anything else is left out, not crashed on: the file may have been edited by hand."""
@@ -3970,7 +3975,7 @@ class AutoLog:
             return key not in e or (empty and e[key] is None) or ok(e[key])
         try:
             date.fromisoformat(e["date"])
-            return (isinstance(e["map"], str) and e["map"].strip() != "" and len(e["map"]) <= 200
+            return (AutoLog._valid_map_name(e["map"])
                     and number(e["exp"]) and number(e["seconds"]) and e["seconds"] >= 0
                     and (e["level"] is None or (type(e["level"]) is int and 1 <= e["level"] <= 300))
                     and optional("party", lambda v: type(v) is int and 1 <= v <= 6, empty=True)
@@ -4391,6 +4396,8 @@ class AutoLog:
     def rename(self, entry, new_name):
         """Renames a map (and remembers it for future reads). The map name as read stays on
         record (map_read), so renamed lines keep their seal."""
+        if not self._valid_map_name(new_name):
+            raise ValueError(f"Use a map name between 1 and {MAP_NAME_MAX} characters.")
         old, key = entry["map"], self.key(entry)
 
         def apply():
@@ -5219,7 +5226,11 @@ class App:
         if name and name.strip():
             for entry in entries:             # (one rename covers them all, unless it's "Unknown map")
                 if entry["map"] != name.strip():
-                    self.autolog.rename(entry, name.strip())
+                    try:
+                        self.autolog.rename(entry, name.strip())
+                    except ValueError as e:
+                        self.log_hint.set(str(e))
+                        return
             if self.map_name:
                 self.map_name = self.autolog.canonical(self.map_name)
             s = self.session                    # so a renamed map isn't taken as a new one
