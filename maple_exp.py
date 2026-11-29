@@ -63,6 +63,7 @@ import potions
 import report
 import shadow
 import ui_layout
+import ui_discreet
 from platforms import create_platform, hotkey_text, parse_hotkey
 from report import Health, Recent
 from ui_gfx import INK, TEXT_DIM
@@ -137,7 +138,7 @@ LEVEL_FAILS_FOR_FALLBACK = 3    # badge reads that failed in a row before typing
 MAX_COORD = 100_000        # a screen position or size in the settings; more is a hand-edit gone wrong
 DEFAULTS = {"gap_seconds": 15, "transparency": 0, "topmost": True,
             "check_updates": True, "skip_version": "", "ui_scale": 100, "compact": False, "hotkeys_on": True,
-            "details": False, "compact_shape": "square", "seen_version": "",
+            "details": False, "compact_shape": "square", "seen_version": "", "discreet_mode": False,
             "potions_on": True, "potion_prices": {}, "shadow_reader": True, "no_reset": False}
 SHAPE_LABELS = {"square": "Square", "wide": "Wide", "bar": "Bar"}
 SHAPE_BLURBS = {"square": "The narrow card: the big number, the level bar and Start/Pause.",
@@ -4721,7 +4722,7 @@ class App:
         self._build_view()
         self._show_skip_log()
         for delay in (0, 150, 800):                        # (Windows can reset it while the window is first shown)
-            root.after(delay, lambda: PLATFORM.style_window(root, INK, TEXT_DIM))
+            root.after(delay, self._style_title)
 
         self._build_log_panel()
         if self.cfg["compact"]:
@@ -4748,28 +4749,54 @@ class App:
     def _build_view(self):
         """(Re)builds the main window at the current size: it's drawn smoothly for each screen's scaling
         and for Settings > Size, so a new size means new pictures."""
-        if getattr(self, "view", None):
+        previous = getattr(self, "view", None)
+        if previous:
             self.view.destroy()
-        self.theme = Theme(self.root, self._px_per_pt * 0.75, ASSETS / "fonts", self._own_fonts, PLATFORM.font)
+        self.theme = Theme(self.root, self._px_per_pt * 0.75, ASSETS / "fonts", self._own_fonts, PLATFORM.font,
+                           discreet=PLATFORM.name == "Windows" and self.cfg["discreet_mode"])
+        self.root.configure(bg=self.theme.shell)
         callbacks = dict(settings=self.open_settings, compact=lambda: self.set_compact(not self.compact),
                          log=self.toggle_log, start=self.toggle, reset=self.reset, logging=self._logging_clicked,
                          best=self.open_best_maps, menu=self._open_menu, details=self._details_changed,
                          no_reset=self.set_no_reset)
-        self.view = self.main = MainView(self.root, self.theme, callbacks, details=bool(self.cfg.get("details")))
+        if PLATFORM.name == "Windows":
+            callbacks["discreet"] = lambda: self._set_discreet_mode(not self.theme.discreet)
+        self.view = self.main = MainView(self.root, self.theme, callbacks, details=bool(self.cfg.get("details")),
+                                         bg=self.theme.shell)
         self.view.grid(row=0, column=0, sticky="n")
         if self.compact:
             self.view.set_compact(True, self.cfg["compact_shape"])
+        if previous:
+            self.view.show(**previous.last_display)
         self._set_start(self._start_text)
         self.view.log_btn.set(kind="secondary" if self.log_open else "ghost")
         self.view.show(message=self.status.get())
         self._show_skip_log()
         self._show_no_reset()
 
+    def _set_discreet_mode(self, enabled):
+        self.cfg["discreet_mode"] = enabled
+        self._build_view()
+        self._style_log()
+        self._style_frame()
+        save_config(self.cfg)
+        for window in self.root.winfo_children():
+            if isinstance(window, tk.Toplevel):
+                window.event_generate("<<OverlayThemeChanged>>")
+        if self.settings_win and self.settings_win.winfo_exists():
+            self.root.after_idle(self._reopen_settings)
+
     def _style_frame(self):
         """The title bar in the overlay's colours. (Windows resets it when the frame changes, e.g. when the
         log opens or it goes compact, so this runs again a moment after.)"""
         for delay in (30, 300):
-            self.root.after(delay, lambda: PLATFORM.style_window(self.root, INK, TEXT_DIM))
+            self.root.after(delay, self._style_title)
+
+    def _style_title(self):
+        if self.theme.discreet:
+            PLATFORM.style_window(self.root, "#526e83", "#ffffff")
+        else:
+            PLATFORM.style_window(self.root, INK, TEXT_DIM)
 
     def _details_changed(self, is_open):
         self.cfg["details"] = is_open
@@ -4787,8 +4814,8 @@ class App:
     # ---- log panel
     def _build_log_panel(self):
         p = self.log_panel = tk.Frame(self.root, bg=BG)
-        tk.Label(p, text="EXP log", bg=BG, fg=FG, font=self.fonts["title"]).grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        self.log_title = tk.Label(p, text="EXP log", bg=BG, fg=FG, font=self.fonts["title"])
+        self.log_title.grid(row=0, column=0, columnspan=2, sticky="w", pady=(2, 0))
         self.log_status = tk.StringVar()
         tk.Label(p, textvariable=self.log_status, bg=BG, fg=DIM, font=self.fonts["text"],
                  justify="left", anchor="w").grid(row=1, column=0, columnspan=2, sticky="we", pady=(2, 10))
@@ -4804,8 +4831,6 @@ class App:
                         font=cell, rowheight=int(cell.metrics("linespace") * 1.8), borderwidth=0)
         style.configure("Log.Treeview.Heading", background=BG, foreground=DIM, relief="flat",
                         borderwidth=0, font=self.fonts["caps"], padding=(0, 6))
-        style.map("Log.Treeview", background=[("selected", SELECT)], foreground=[("selected", ACCENT)])
-        style.map("Log.Treeview.Heading", background=[("active", BG)])
         # (key, title, widest usual value, alignment): starting widths are measured in the
         # real font, so nothing is cut off at any screen scaling.
         columns = (("date", "Date", "Sep 30", "w"), ("map", "Map", "The Swamp of Despair II", "w"),
@@ -4830,9 +4855,6 @@ class App:
                 width = max(saved[key], width) if key == "party" else saved[key]
             tree.heading(key, text=title, anchor=anchor)
             tree.column(key, width=width, minwidth=pad, anchor=anchor, stretch=False)
-        tree.tag_configure("odd", background=LIST_BG2)
-        tree.tag_configure("part", background=LIST_PART, foreground="#b3b8c0")   # one party size
-        tree.tag_configure("edited", foreground="#6b7079")      # changed outside the tracker
         tree.grid(row=2, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(p, orient="vertical", command=tree.yview, style="Dark.Vertical.TScrollbar")
         scroll.grid(row=2, column=1, sticky="ns")
@@ -4869,6 +4891,33 @@ class App:
         tree.bind("<Button-1>", self._log_click)
         tree.bind("<<TreeviewOpen>>", lambda e: tree.after_idle(self._sync_group, tree.focus()))
         tree.bind("<<TreeviewClose>>", lambda e: tree.after_idle(self._sync_group, tree.focus()))
+        self._style_log()
+
+    def _style_log(self):
+        """Recolour the existing log so toggling the skin preserves selection, notes and column widths."""
+        classic = self.theme.discreet
+        shell, text = self.theme.shell, self.theme.tile_text
+        dim = self.theme.tile_dim if classic else DIM
+        paper = "#f7f5ed" if classic else LIST_BG
+        selected = "#406781" if classic else SELECT
+        self.log_panel.configure(bg=shell)
+        self.note_title.master.configure(bg=shell)
+        for widget in (*self.log_panel.winfo_children(), self.note_title):
+            if isinstance(widget, tk.Label):
+                widget.configure(bg=shell, fg=text if widget is self.log_title else dim)
+        self.note_text.configure(bg=self._note_bg(str(self.note_text["state"]) == "disabled"), fg=text, insertbackground=text,
+                                 highlightbackground="#899dab" if classic else LINE,
+                                 highlightcolor=selected if classic else ACCENT)
+        style = ttk.Style(self.root)
+        style.configure("Log.Treeview", background=paper, fieldbackground=paper, foreground=text)
+        style.configure("Log.Treeview.Heading", background=shell, foreground=dim)
+        style.map("Log.Treeview", background=[("selected", selected)],
+                  foreground=[("selected", "#ffffff" if classic else ACCENT)])
+        style.map("Log.Treeview.Heading", background=[("active", shell)])
+        self.log_tree.tag_configure("odd", background="#e7e3d8" if classic else LIST_BG2)
+        self.log_tree.tag_configure("part", background="#e3ebee" if classic else LIST_PART,
+                                    foreground=dim if classic else "#b3b8c0")
+        self.log_tree.tag_configure("edited", foreground="#5d5550" if classic else "#6b7079")
         self.shown, self.groups, self.open_groups = {}, {}, set()
         self._fill_log()
 
@@ -5067,6 +5116,11 @@ class App:
     def _selected_key(self):
         return self._selected_entries()[0]
 
+    def _note_bg(self, disabled):
+        if self.theme.discreet:
+            return "#e3ebee" if disabled else "#f7f5ed"
+        return LIST_PART if disabled else LIST_BG
+
     def _note_show(self, key, entries=None):
         """Puts the selected line's note in the box (or empties it, with nothing selected)."""
         t = self.note_text
@@ -5079,14 +5133,14 @@ class App:
         if key is None:
             self._note_label = ""
             self.note_title.config(text="Notes: click a line to write one (they stay on this PC).")
-            t.config(state="disabled", bg=LIST_PART)
+            t.config(state="disabled", bg=self._note_bg(True))
         else:
             first, party = entries[0], entries[0].get("party")
             where = f"{log_row(first)[0]} \u00b7 {first['map']}" + (f" \u00b7 {party}ppl" if len(entries) == 1 and party and party > 1 else "")
             self._note_label = f"Note for {where} (kept on this PC only)"
             self.note_title.config(text=self._note_label)
             t.insert("1.0", notes_of(entries))
-            t.config(bg=LIST_BG)
+            t.config(bg=self._note_bg(False))
         t.edit_reset()
         t.edit_modified(False)
 
@@ -5267,12 +5321,12 @@ class App:
 
     def _switch(self, parent, text, var):
         """An on/off switch tied to a BooleanVar."""
-        t = Toggle(parent, self.theme, text, bool(var.get()), lambda on: var.set(on), BG)
+        t = Toggle(parent, self.theme, text, bool(var.get()), lambda on: var.set(on), self.theme.bg)
         var.trace_add("write", lambda *_: t.set(bool(var.get())))
         return t
 
     def _section(self, parent, text, first=False):
-        tk.Label(parent, text=text.upper(), bg=BG, fg=DIM, font=self.theme.font("semibold", 10)).pack(
+        tk.Label(parent, text=text.upper(), bg=self.theme.bg, fg=self.theme.dim, font=self.theme.font("semibold", 10)).pack(
             anchor="w", pady=(0 if first else self.theme.px(20), self.theme.px(8)))
 
     def open_settings(self):
@@ -5283,7 +5337,7 @@ class App:
         px = th.px
         w = self.settings_win = tk.Toplevel(self.root)
         w.title("Settings")
-        w.configure(bg=BG)
+        w.configure(bg=self.theme.bg)
         w.resizable(False, False)
         w.transient(self.root)
         r = self._window_rect()
@@ -5291,31 +5345,31 @@ class App:
             w.geometry(f"+{r[0] + 40}+{r[1] + 40}")
         w.attributes("-topmost", bool(self.cfg["topmost"]))
         for delay in (0, 150, 800):
-            w.after(delay, lambda: PLATFORM.style_window(w, INK, TEXT_DIM) if w.winfo_exists() else None)
+            w.after(delay, lambda: PLATFORM.style_window(w, self.theme.caption, self.theme.caption_text) if w.winfo_exists() else None)
         # (in a canvas that scrolls: on a small screen, or at a big Size, it can be taller than the screen; _fit_settings)
-        holder = tk.Frame(w, bg=BG)
+        holder = tk.Frame(w, bg=self.theme.bg)
         holder.pack(fill="both", expand=True)
-        canvas = self._settings_canvas = tk.Canvas(holder, bg=BG, highlightthickness=0, width=1, height=1)
+        canvas = self._settings_canvas = tk.Canvas(holder, bg=self.theme.bg, highlightthickness=0, width=1, height=1)
         self._settings_bar = tk.Scrollbar(holder, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=self._settings_bar.set)
         canvas.pack(side="left", fill="both", expand=True)
-        inner = self._settings_inner = tk.Frame(canvas, bg=BG)
+        inner = self._settings_inner = tk.Frame(canvas, bg=self.theme.bg)
         canvas.create_window((0, 0), window=inner, anchor="nw")
         inner.bind("<Configure>", lambda e: self._fit_settings())
         w.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
                if self._settings_bar.winfo_ismapped() else None)
-        body = tk.Frame(inner, bg=BG)
+        body = tk.Frame(inner, bg=self.theme.bg)
         body.pack(padx=px(26), pady=px(22))
-        text = dict(bg=BG, fg=FG, font=th.font("semibold", 12))
-        dim = dict(bg=BG, fg=DIM, font=th.font("regular", 11))
+        text = dict(bg=self.theme.bg, fg=self.theme.fg, font=th.font("semibold", 12))
+        dim = dict(bg=self.theme.bg, fg=self.theme.dim, font=th.font("regular", 11))
         wrap = px(380)
 
         self._section(body, "Tracking", first=True)
         gap = tk.StringVar(value=str(self.cfg["gap_seconds"]))
-        line = tk.Frame(body, bg=BG)
+        line = tk.Frame(body, bg=self.theme.bg)
         line.pack(fill="x")
         tk.Label(line, text="Pause after no EXP for", **text).pack(side="left")
-        gap_step = tk.Frame(line, bg=BG)
+        gap_step = tk.Frame(line, bg=self.theme.bg)
         gap_step.pack(side="right")
 
         def gap_by(by):
@@ -5325,11 +5379,11 @@ class App:
                 now_ = self.cfg["gap_seconds"]
             gap.set(str(min(300, max(5, now_ + by))))
         Button(gap_step, th, text="−", kind="secondary", width=38, height=34, radius=10, size=15,
-               command=lambda: gap_by(-5), bg=BG).pack(side="left")
-        tk.Label(gap_step, textvariable=gap, width=4, bg=BG, fg=FG, font=th.font("bold", 12)).pack(side="left")
+               command=lambda: gap_by(-5), bg=self.theme.bg).pack(side="left")
+        tk.Label(gap_step, textvariable=gap, width=4, bg=self.theme.bg, fg=self.theme.fg, font=th.font("bold", 12)).pack(side="left")
         Button(gap_step, th, text="+", kind="secondary", width=38, height=34, radius=10, size=15,
-               command=lambda: gap_by(5), bg=BG).pack(side="left")
-        tk.Label(gap_step, text="s", bg=BG, fg=DIM, font=th.font("regular", 11)).pack(side="left", padx=(px(6), 0))
+               command=lambda: gap_by(5), bg=self.theme.bg).pack(side="left")
+        tk.Label(gap_step, text="s", bg=self.theme.bg, fg=self.theme.dim, font=th.font("regular", 11)).pack(side="left", padx=(px(6), 0))
         tk.Label(body, text="Pausing also restarts the 5-minute log timer.", **dim).pack(anchor="w", pady=(px(5), 0))
         no_reset = self._no_reset_var = tk.BooleanVar(value=bool(self.cfg["no_reset"]))
         self._switch(body, "No Reset: keep the numbers across maps", no_reset).pack(anchor="w", pady=(px(10), 0))
@@ -5338,22 +5392,27 @@ class App:
             anchor="w", pady=(px(4), 0))
 
         self._section(body, "Window")
+        if PLATFORM.name == "Windows":
+            discreet = tk.BooleanVar(value=self.theme.discreet)
+            self._switch(body, "Discreet Mode (classic game HUD)", discreet).pack(anchor="w", pady=(0, px(8)))
+
+            discreet.trace_add("write", lambda *_: self._set_discreet_mode(discreet.get()))
         transparency = tk.IntVar(value=int(self.cfg["transparency"]))
-        line = tk.Frame(body, bg=BG)
+        line = tk.Frame(body, bg=self.theme.bg)
         line.pack(fill="x")
         tk.Label(line, text="Transparency", **text).pack(side="left")
         percent = tk.Label(line, text=f"{transparency.get()}%", **dim)
         percent.pack(side="right")
         transparency.trace_add("write", lambda *_: percent.config(text=f"{int(float(transparency.get()))}%"))
-        Slider(body, th, transparency, 0, MAX_TRANSPARENCY, 330, BG).pack(anchor="w", pady=(px(6), px(12)))
-        size_line = tk.Frame(body, bg=BG)
+        Slider(body, th, transparency, 0, MAX_TRANSPARENCY, 330, self.theme.bg).pack(anchor="w", pady=(px(6), px(12)))
+        size_line = tk.Frame(body, bg=self.theme.bg)
         size_line.pack(fill="x")
         tk.Label(size_line, text="Size", **text).pack(side="left")
         # \u2212 100% +: steps through UI_SCALES only, so it stops at the smallest size and at the biggest that fits this
         # screen (the main window at its biggest must fit: _max_ui_scale).
         size = tk.StringVar(value=f"{self._ui_scale_used}%")
         top = UI_SCALES.index(self._max_ui_scale())
-        stepper = tk.Frame(size_line, bg=BG)
+        stepper = tk.Frame(size_line, bg=self.theme.bg)
         stepper.pack(side="right")
 
         def nudge(by):
@@ -5364,11 +5423,11 @@ class App:
             smaller.set(enabled=i > 0)
             bigger.set(enabled=i < top)
         smaller = Button(stepper, th, text="\u2212", kind="secondary", width=38, height=34, radius=10, size=15,
-                         command=lambda: nudge(-1), bg=BG)
+                         command=lambda: nudge(-1), bg=self.theme.bg)
         smaller.pack(side="left")
-        tk.Label(stepper, textvariable=size, width=5, bg=BG, fg=FG, font=th.font("bold", 12)).pack(side="left")
+        tk.Label(stepper, textvariable=size, width=5, bg=self.theme.bg, fg=self.theme.fg, font=th.font("bold", 12)).pack(side="left")
         bigger = Button(stepper, th, text="+", kind="secondary", width=38, height=34, radius=10, size=15,
-                        command=lambda: nudge(1), bg=BG)
+                        command=lambda: nudge(1), bg=self.theme.bg)
         bigger.pack(side="left")
         nudge(0)
         if top < len(UI_SCALES) - 1:
@@ -5376,10 +5435,10 @@ class App:
                 if self.cfg["ui_scale"] > self._ui_scale_used else ""
             tk.Label(body, text=f"Bigger sizes don't fit this screen{kept}.", wraplength=wrap, justify="left",
                      **dim).pack(anchor="w", pady=(px(4), 0))
-        shape_line = tk.Frame(body, bg=BG)
+        shape_line = tk.Frame(body, bg=self.theme.bg)
         shape_line.pack(fill="x", pady=(px(14), 0))
         tk.Label(shape_line, text="Compact shape", **text).pack(side="left")
-        shape_box = tk.Frame(shape_line, bg=BG)
+        shape_box = tk.Frame(shape_line, bg=self.theme.bg)
         shape_box.pack(side="right")
         shape_btns = {}
 
@@ -5388,7 +5447,7 @@ class App:
             for k, b in shape_btns.items():
                 b.set(kind="primary" if k == shape else "secondary")
         for k in SHAPES:
-            shape_btns[k] = Button(shape_box, th, text=SHAPE_LABELS[k], width=64, height=34, radius=10, size=12, bg=BG,
+            shape_btns[k] = Button(shape_box, th, text=SHAPE_LABELS[k], width=64, height=34, radius=10, size=12, bg=self.theme.bg,
                                    kind="primary" if k == self.cfg["compact_shape"] else "secondary",
                                    command=lambda k=k: pick_shape(k))
             shape_btns[k].pack(side="left", padx=(px(6), 0))
@@ -5398,19 +5457,19 @@ class App:
         self._section(body, "Potions")
         potions_on = tk.BooleanVar(value=bool(self.cfg["potions_on"]))
         self._switch(body, "Count potions used and what they cost", potions_on).pack(anchor="w")
-        price_line = tk.Frame(body, bg=BG)
+        price_line = tk.Frame(body, bg=self.theme.bg)
         price_line.pack(fill="x", pady=(px(8), 0))
         tk.Label(price_line, text="Your own price for each one", **text).pack(side="left")
         Button(price_line, th, text="Prices", kind="secondary", width=80, height=34, radius=10, size=12,
-               command=self.open_potion_prices, bg=BG).pack(side="right")
+               command=self.open_potion_prices, bg=self.theme.bg).pack(side="right")
         self._potions_on = potions_on
 
         self._section(body, "EXP bar without a number")
-        level_line = tk.Frame(body, bg=BG)
+        level_line = tk.Frame(body, bg=self.theme.bg)
         level_line.pack(fill="x")
         tk.Label(level_line, text="Type your level if it can't be read", **text).pack(side="left")
         self.level_btn = Button(level_line, th, text="Level fallback", kind="secondary", width=124, height=34, radius=10,
-                                size=12, command=lambda: self.type_level(w), bg=BG)
+                                size=12, command=lambda: self.type_level(w), bg=self.theme.bg)
         self.level_btn.pack(side="right")
         self.level_btn.set(enabled=self._can_type_level())
         tk.Label(body, text="Past a certain level the game shows only a percentage. The overlay reads your level "
@@ -5460,23 +5519,23 @@ class App:
         for var in (gap, transparency, topmost, updates, sharing, health_on, size, potions_on, no_reset):
             var.trace_add("write", apply)
         self._hotkey_settings(body)
-        buttons = tk.Frame(body, bg=BG)
+        buttons = tk.Frame(body, bg=self.theme.bg)
         buttons.pack(fill="x", pady=(px(22), px(4)))
         Button(buttons, th, text="Close", kind="primary", width=96, height=38, radius=11, size=12,
-               command=w.destroy, bg=BG).pack(side="right")
+               command=w.destroy, bg=self.theme.bg).pack(side="right")
         Button(buttons, th, text="Data folder", kind="secondary", width=104, height=38, radius=11, size=12,
-               command=self.open_data_folder, bg=BG).pack(side="left")
+               command=self.open_data_folder, bg=self.theme.bg).pack(side="left")
         Button(buttons, th, text="Check for updates", kind="secondary", width=146, height=38, radius=11, size=12,
-               command=lambda: self.check_updates(manual=True), bg=BG).pack(side="left", padx=(px(8), 0))
+               command=lambda: self.check_updates(manual=True), bg=self.theme.bg).pack(side="left", padx=(px(8), 0))
         Button(buttons, th, text="Report a bug", kind="secondary", width=116, height=38, radius=11, size=12,
-               command=lambda: self.report_bug(w), bg=BG).pack(side="left", padx=(px(8), 0))
-        more = tk.Frame(body, bg=BG)
+               command=lambda: self.report_bug(w), bg=self.theme.bg).pack(side="left", padx=(px(8), 0))
+        more = tk.Frame(body, bg=self.theme.bg)
         more.pack(fill="x", pady=(px(8), 0))
         Button(more, th, text="What's new", kind="secondary", width=116, height=38, radius=11, size=12,
-               command=self.show_whats_new, bg=BG).pack(side="left")
+               command=self.show_whats_new, bg=self.theme.bg).pack(side="left")
         tk.Label(body, text=f"Your log, notes and settings are saved in {DATA_DIR}", wraplength=wrap, justify="left",
-                 bg=BG, fg=FAINT, font=th.font("regular", 10)).pack(anchor="w", pady=(px(8), 0))
-        tk.Label(body, text=f"{WINDOW_TITLE} v{VERSION}. This is a beta: it's still being improved.", bg=BG, fg=FAINT,
+                 bg=self.theme.bg, fg=self.theme.faint, font=th.font("regular", 10)).pack(anchor="w", pady=(px(8), 0))
+        tk.Label(body, text=f"{WINDOW_TITLE} v{VERSION}. This is a beta: it's still being improved.", bg=self.theme.bg, fg=self.theme.faint,
                  font=th.font("regular", 10)).pack(anchor="w", pady=(px(2), 0))
         w.update_idletasks()
         self._fit_settings()
@@ -5497,21 +5556,21 @@ class App:
         px = th.px
         w = self.prices_win = tk.Toplevel(self.root)
         w.title("Potion prices")
-        w.configure(bg=BG)
+        w.configure(bg=self.theme.bg)
         w.transient(self.settings_win if self.settings_win and self.settings_win.winfo_exists() else self.root)
         w.attributes("-topmost", bool(self.cfg["topmost"]))
         for delay in (0, 150, 800):
-            w.after(delay, lambda: PLATFORM.style_window(w, INK, TEXT_DIM) if w.winfo_exists() else None)
-        tk.Label(w, text="Mesos each. Leave a box empty to use the shown price; 0 means free.", bg=BG, fg=DIM,
+            w.after(delay, lambda: PLATFORM.style_window(w, self.theme.caption, self.theme.caption_text) if w.winfo_exists() else None)
+        tk.Label(w, text="Mesos each. Leave a box empty to use the shown price; 0 means free.", bg=self.theme.bg, fg=self.theme.dim,
                  font=th.font("regular", 11)).pack(anchor="w", padx=px(20), pady=(px(16), px(8)))
-        holder = tk.Frame(w, bg=BG)
+        holder = tk.Frame(w, bg=self.theme.bg)
         holder.pack(fill="both", expand=True, padx=px(20))
-        canvas = tk.Canvas(holder, bg=BG, highlightthickness=0, width=px(380), height=px(420))
+        canvas = tk.Canvas(holder, bg=self.theme.bg, highlightthickness=0, width=px(380), height=px(420))
         bar = tk.Scrollbar(holder, orient="vertical", command=canvas.yview)
         canvas.configure(yscrollcommand=bar.set)
         bar.pack(side="right", fill="y")
         canvas.pack(side="left", fill="both", expand=True)
-        rows = tk.Frame(canvas, bg=BG)
+        rows = tk.Frame(canvas, bg=self.theme.bg)
         canvas.create_window((0, 0), window=rows, anchor="nw")
         rows.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
@@ -5521,19 +5580,19 @@ class App:
             if item.get("kind") != "consumable":
                 continue
             name = item["name"]
-            row = tk.Frame(rows, bg=BG)
+            row = tk.Frame(rows, bg=self.theme.bg)
             row.pack(fill="x", pady=px(2))
-            tk.Label(row, text=name, bg=BG, fg=FG, font=th.font("regular", 11), anchor="w", width=24).pack(side="left")
+            tk.Label(row, text=name, bg=self.theme.bg, fg=self.theme.fg, font=th.font("regular", 11), anchor="w", width=24).pack(side="left")
             default = "no NPC" if item.get("unpriced") else f"{item['price']:,}"
             own = self.cfg["potion_prices"].get(name)
             var = tk.StringVar(value="" if own is None else str(own))
-            tk.Entry(row, textvariable=var, width=8, justify="right", relief="flat", bg=INK, fg=FG,
-                     insertbackground=FG, font=th.font("regular", 11)).pack(side="right")
-            tk.Label(row, text=default, bg=BG, fg=DIM, font=th.font("regular", 11), width=8, anchor="e").pack(side="right")
+            tk.Entry(row, textvariable=var, width=8, justify="right", relief="flat", bg=self.theme.caption, fg=self.theme.fg,
+                     insertbackground=self.theme.fg, font=th.font("regular", 11)).pack(side="right")
+            tk.Label(row, text=default, bg=self.theme.bg, fg=self.theme.dim, font=th.font("regular", 11), width=8, anchor="e").pack(side="right")
             var.trace_add("write", lambda *_, n=name, v=var: self._set_price(n, v.get()))
             self._price_vars[name] = var
         Button(w, th, text="Close", kind="primary", width=96, height=38, radius=11, size=12,
-               command=w.destroy, bg=BG).pack(side="right", padx=px(20), pady=px(14))
+               command=w.destroy, bg=self.theme.bg).pack(side="right", padx=px(20), pady=px(14))
 
     def _set_price(self, name, text):
         """A price typed in the prices window: whole mesos, or empty for the default."""
@@ -5561,15 +5620,15 @@ class App:
         th, w = self.theme, body.winfo_toplevel()
         px = th.px
         self._section(body, "Hotkeys")
-        box = tk.Frame(body, bg=BG)
+        box = tk.Frame(body, bg=self.theme.bg)
         box.pack(anchor="w", fill="x")
         if not self.hotkeys.supported:
             tk.Label(box, text=f"Hotkeys aren't available on {PLATFORM.name} yet: use the buttons.",
-                     bg=BG, fg=DIM, font=th.font("regular", 11)).pack(anchor="w")
+                     bg=self.theme.bg, fg=self.theme.dim, font=th.font("regular", 11)).pack(anchor="w")
             return
         on = tk.BooleanVar(value=self.cfg["hotkeys_on"])
         self._switch(box, "Hotkeys, while MapleStory or the overlay is in front", on).pack(anchor="w", pady=(0, px(8)))
-        grid = tk.Frame(box, bg=BG)
+        grid = tk.Frame(box, bg=self.theme.bg)
         grid.pack(anchor="w", padx=(px(2), 0))
         buttons, notes, choosing = {}, {}, {"action": None}
         idle_hint = "Click one, then press the keys you want. Backspace turns it off."
@@ -5643,14 +5702,14 @@ class App:
             return "break"
 
         for i, (action, name) in enumerate(HOTKEY_ACTIONS.items()):
-            tk.Label(grid, text=name, bg=BG, fg=FG, font=th.font("regular", 12), width=14, anchor="w").grid(
+            tk.Label(grid, text=name, bg=self.theme.bg, fg=self.theme.fg, font=th.font("regular", 12), width=14, anchor="w").grid(
                 row=i, column=0, sticky="w", pady=px(3))
             buttons[action] = Button(grid, th, text="", kind="secondary", width=124, height=34, radius=10, size=12,
-                                     command=lambda a=action: choose(a), bg=BG)
+                                     command=lambda a=action: choose(a), bg=self.theme.bg)
             buttons[action].grid(row=i, column=1, sticky="w", pady=px(3))
-            notes[action] = tk.Label(grid, bg=BG, fg="#ff8a7a", font=th.font("regular", 10))
+            notes[action] = tk.Label(grid, bg=self.theme.bg, fg="#ff8a7a", font=th.font("regular", 10))
             notes[action].grid(row=i, column=2, sticky="w", padx=(px(8), 0))
-        tk.Label(box, textvariable=hint, bg=BG, fg=FAINT, font=th.font("regular", 10)).pack(anchor="w", pady=(px(6), 0))
+        tk.Label(box, textvariable=hint, bg=self.theme.bg, fg=self.theme.faint, font=th.font("regular", 10)).pack(anchor="w", pady=(px(6), 0))
         w.bind("<KeyPress>", pressed)
         w.bind("<Destroy>", lambda e: e.widget is w and self.hotkeys.pause(False))
         self._hotkey_ui = {"buttons": buttons, "choose": choose, "choosing": choosing, "pressed": pressed, "on": on}   # (tests)
@@ -5746,12 +5805,12 @@ class App:
         th = self.theme
         w = tk.Toplevel(self.root)
         w.title(title)
-        w.configure(bg=BG, padx=th.px(26), pady=th.px(22))
+        w.configure(bg=self.theme.bg, padx=th.px(26), pady=th.px(22))
         w.resizable(False, False)
         w.transient(self.root)
         w.attributes("-topmost", bool(self.cfg["topmost"]))
         for delay in (0, 150, 800):
-            w.after(delay, lambda: PLATFORM.style_window(w, INK, TEXT_DIM) if w.winfo_exists() else None)
+            w.after(delay, lambda: PLATFORM.style_window(w, self.theme.caption, self.theme.caption_text) if w.winfo_exists() else None)
         w.bind("<Destroy>", lambda e: then and e.widget is w and self.root.after(100, then))
         return w
 
@@ -5768,9 +5827,9 @@ class App:
         """A new install chooses how compact mode looks. Closing the window keeps Square."""
         th = self.theme
         w = self._small_window("Choose a compact look", then)
-        tk.Label(w, text="Pick a compact look", bg=BG, fg=ACCENT, font=th.font("extra", 20)).pack(anchor="w")
+        tk.Label(w, text="Pick a compact look", bg=self.theme.bg, fg=self.theme.accent, font=th.font("extra", 20)).pack(anchor="w")
         tk.Label(w, text="Compact mode is the small version of the overlay (the compact icon, or Shift+4). "
-                         "Choose how it looks. You can change it any time in Settings.", bg=BG, fg=DIM,
+                         "Choose how it looks. You can change it any time in Settings.", bg=self.theme.bg, fg=self.theme.dim,
                  font=th.font("regular", 12), wraplength=th.px(500), justify="left").pack(anchor="w", pady=(2, th.px(14)))
         widths = {"square": 150, "wide": 250, "bar": 300}
 
@@ -5788,8 +5847,8 @@ class App:
                 pic.bind("<Button-1>", lambda e, s=shape: choose(s))
             side = tk.Frame(card, bg=LIST_BG)
             side.pack(side="left", fill="both", expand=True, padx=(0, th.px(12)), pady=th.px(12))
-            tk.Label(side, text=SHAPE_LABELS[shape], bg=LIST_BG, fg=FG, font=th.font("bold", 14)).pack(anchor="w")
-            tk.Label(side, text=SHAPE_BLURBS[shape], bg=LIST_BG, fg=DIM, font=th.font("regular", 11),
+            tk.Label(side, text=SHAPE_LABELS[shape], bg=LIST_BG, fg=self.theme.fg, font=th.font("bold", 14)).pack(anchor="w")
+            tk.Label(side, text=SHAPE_BLURBS[shape], bg=LIST_BG, fg=self.theme.dim, font=th.font("regular", 11),
                      wraplength=th.px(190), justify="left").pack(anchor="w", pady=(2, th.px(8)))
             Button(side, th, text=f"Use {SHAPE_LABELS[shape]}", kind="primary" if shape == "square" else "secondary",
                    width=120, height=34, radius=10, size=12, command=lambda s=shape: choose(s), bg=LIST_BG).pack(anchor="w")
@@ -5812,46 +5871,56 @@ class App:
     def _whats_new(self, notes, then):
         """After an update: a few plain lines on what changed, in one or more pages (see WHATS_NEW).
         Shown once per version."""
-        th = self.theme
         pages = notes if notes and not isinstance(notes[0], str) else ((None, None, tuple(notes)),)
         w = self._small_window("What's new", then)
-        body = tk.Frame(w, bg=BG)
+        body = tk.Frame(w, bg=self.theme.bg)
         body.pack(anchor="w")
         w._pictures = []                                  # (kept, or tk drops them)
+        page = 0
 
         def show(n, size=0):
             """Page n, its pictures at the first width in PICTURE_WIDTHS (then smaller, and finally none)
             if the page would be taller than the screen."""
+            nonlocal page
+            page = n
+            th = self.theme
             for child in body.winfo_children():
                 child.destroy()
             w._pictures.clear()
             pic_width = PICTURE_WIDTHS[size]
             title, sub, items = pages[n]
-            tk.Label(body, text=title or f"What's new in v{VERSION.split('-')[0]}", bg=BG, fg=ACCENT,
+            tk.Label(body, text=title or f"What's new in v{VERSION.split('-')[0]}", bg=self.theme.bg, fg=self.theme.accent,
                      font=th.font("extra", 20)).pack(anchor="w")
-            tk.Label(body, text=sub or "Thanks for updating. Your log, notes and settings are kept.", bg=BG, fg=DIM,
+            tk.Label(body, text=sub or "Thanks for updating. Your log, notes and settings are kept.", bg=self.theme.bg, fg=self.theme.dim,
                      font=th.font("regular", 12)).pack(anchor="w", pady=(2, th.px(12)))
             for item in items:
                 kind, text = ("dot", item) if isinstance(item, str) else item[:2]
                 if kind == "head":
-                    tk.Label(body, text=text, bg=BG, fg=FG, font=th.font("bold", 14)).pack(anchor="w", pady=(th.px(4), th.px(4)))
+                    tk.Label(body, text=text, bg=self.theme.bg, fg=self.theme.fg, font=th.font("bold", 14)).pack(anchor="w", pady=(th.px(4), th.px(4)))
                 elif kind == "pic":
                     photo = self._note_photo(text, pic_width) if pic_width else None
                     if photo:
                         w._pictures.append(photo)
-                        tk.Label(body, image=photo, bg=BG).pack(anchor="w", pady=(0, th.px(8)))
+                        tk.Label(body, image=photo, bg=self.theme.bg).pack(anchor="w", pady=(0, th.px(8)))
                 else:
-                    row = tk.Frame(body, bg=BG)
+                    row = tk.Frame(body, bg=self.theme.bg)
                     row.pack(fill="x", pady=(0, th.px(6)))
-                    tk.Label(row, text="\u2022", bg=BG, fg=ACCENT, font=th.font("bold", 12)).pack(side="left", anchor="n")
-                    tk.Label(row, text=text, bg=BG, fg=FG, font=th.font("regular", 12), wraplength=th.px(430),
+                    tk.Label(row, text="\u2022", bg=self.theme.bg, fg=self.theme.accent, font=th.font("bold", 12)).pack(side="left", anchor="n")
+                    tk.Label(row, text=text, bg=self.theme.bg, fg=self.theme.fg, font=th.font("regular", 12), wraplength=th.px(430),
                              justify="left").pack(side="left", padx=(th.px(8), 0))
             last = n == len(pages) - 1
             Button(body, th, text="Got it" if last else "Next", kind="primary", width=110, height=40, radius=12, size=13,
-                   command=w.destroy if last else lambda: show(n + 1), bg=BG).pack(anchor="e", pady=(th.px(10), 0))
+                   command=w.destroy if last else lambda: show(n + 1), bg=self.theme.bg).pack(anchor="e", pady=(th.px(10), 0))
             w.update_idletasks()
             if w.winfo_reqheight() > w.winfo_screenheight() - th.px(80) and size < len(PICTURE_WIDTHS) - 1:
                 show(n, size + 1)
+        def refresh_theme(_):
+            w.configure(bg=self.theme.bg)
+            body.configure(bg=self.theme.bg)
+            PLATFORM.style_window(w, self.theme.caption, self.theme.caption_text)
+            show(page)
+
+        w.bind("<<OverlayThemeChanged>>", refresh_theme)
         show(0)
 
     def _ask_to_share(self):

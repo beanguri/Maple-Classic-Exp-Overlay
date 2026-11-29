@@ -7,6 +7,8 @@ from tkinter import font as tkfont
 
 from PIL import Image, ImageDraw
 
+import ui_kit
+import ui_discreet
 from ui_gfx import (GOLD_BOTTOM, GOLD_TOP, INK, TEXT, TEXT_DIM, TEXT_FAINT, UP, DOWN, Gfx, rgb)
 
 W = 360                                   # the window's width, in logical pixels
@@ -29,13 +31,28 @@ MIN_TEXT_PX = 8                          # the smallest text, at any Size, so it
 class Theme:
     """One size of everything: the graphics engine and the text fonts, for this screen and Size setting."""
 
-    def __init__(self, root, scale, fonts_dir, own_fonts, fallback):
-        self.root, self.gfx = root, Gfx(scale, fonts_dir)
+    def __init__(self, root, scale, fonts_dir, own_fonts, fallback, discreet=False):
+        self.discreet = discreet
+        self.root, self.gfx = root, (ui_discreet.DiscreetGfx if discreet else Gfx)(scale, fonts_dir)
+        self.shell = ui_discreet.SHELL if discreet else INK
+        self.looks = ui_discreet.BUTTONS if discreet else LOOKS
+        self.tile_colors = ui_discreet.PAPER if discreet else ("#191c25", "#13151b")
+        self.tile_text = ui_discreet.INK if discreet else TEXT
+        self.tile_dim = ui_discreet.MUTED if discreet else TEXT_DIM
+        self.bg = ui_discreet.SHELL if discreet else ui_kit.BG
+        self.fg = ui_discreet.INK if discreet else ui_kit.FG
+        self.dim = ui_discreet.MUTED if discreet else ui_kit.DIM
+        self.faint = ui_discreet.MUTED if discreet else ui_kit.FAINT
+        self.accent = "#855408" if discreet else ui_kit.ACCENT
+        self.caption = "#526e83" if discreet else INK
+        self.caption_text = "#ffffff" if discreet else TEXT_DIM
         self.fam = ({"regular": "Manrope", "semibold": "Manrope SemiBold", "bold": "Manrope Bold",
                      "extra": "Manrope ExtraBold"} if own_fonts else
                     {k: fallback(f, "normal")[0] for k, f in (("regular", "Segoe UI"), ("semibold", "Segoe UI Semibold"),
                                                               ("bold", "Segoe UI Semibold"), ("extra", "Segoe UI Semibold"))})
         self._tk = {}
+        if discreet:
+            self.fam = dict.fromkeys(self.fam, "Tahoma")
 
     def px(self, n):
         return self.gfx.px(n)
@@ -43,7 +60,8 @@ class Theme:
     def font(self, weight, size):
         key = (weight, size)
         if key not in self._tk:
-            self._tk[key] = tkfont.Font(root=self.root, family=self.fam[weight], size=-max(MIN_TEXT_PX, self.px(size)))
+            self._tk[key] = tkfont.Font(root=self.root, family=self.fam[weight], size=-max(MIN_TEXT_PX, self.px(size)),
+                                        weight="bold" if self.discreet and weight in ("bold", "extra") else "normal")
         return self._tk[key]
 
 
@@ -124,7 +142,7 @@ class Button(tk.Canvas):
         self._render()
 
     def _render(self):
-        g, look = self.t.gfx, LOOKS[self.kind]
+        g, look = self.t.gfx, self.t.looks[self.kind]
         pad, w, h = g.px(self._glow), g.px(self.bw), g.px(self.bh)
         state = "press" if self._down else "hover" if self._hover else "normal"
         colors = look[state] if self._enabled else ("#1d2029", "#1a1c24")
@@ -134,7 +152,7 @@ class Button(tk.Canvas):
         else:
             body = g.panel(w, h, self.radius, colors[0], colors[1], look["border"])
         photo_parts = []
-        if self.kind == "primary" and self._enabled:
+        if self.kind == "primary" and self._enabled and not self.t.discreet:
             photo_parts.append(g.glow(w, h, self.radius, "#ffb71f", 7 if not self._hover else 9,
                                       0.30 if not self._hover else 0.45, pad))
         img = Image.new("RGBA", (w + 2 * pad, h + 2 * pad), (0, 0, 0, 0))
@@ -227,7 +245,8 @@ class Pill(tk.Canvas):
         tw = self.t.font("semibold", 12).measure(text)
         w, h = tw + g.px(40), g.px(self.H)
         self.configure(width=w)
-        body = g.panel(w, h, self.H / 2, "#1c1f28", "#161920", 0.10)
+        colors = ui_discreet.PAPER if self.t.discreet else ("#1c1f28", "#161920")
+        body = g.panel(w, h, self.H / 2, *colors, 0.10)
         d = g.px(8)
         dot = Image.new("RGBA", (d * 3, d * 3), (0, 0, 0, 0))
         if glows:
@@ -237,7 +256,7 @@ class Pill(tk.Canvas):
         self.itemconfigure(self._img, image=self._photos[0])
         self.itemconfigure(self._dot, image=self._photos[1])
         self.coords(self._dot, g.px(14) - d, h / 2 - d * 1.5)
-        self.itemconfigure(self._txt, text=text)
+        self.itemconfigure(self._txt, text=text, fill=self.t.tile_text)
         self.coords(self._txt, g.px(14) + d + g.px(8), h / 2 + 1)
 
 
@@ -280,7 +299,7 @@ class Hero(tk.Canvas):
                 self._digits.append(self.create_image(0, 0, anchor="nw"))
             item = self._digits[i]
             self.itemconfigure(item, image=self._gphotos[key], state="normal")
-            self.coords(item, x - pad, g.px(30) - pad // 2)
+            self.coords(item, x - pad, g.px(45 if self.t.discreet else 30) - pad // 2)
             x += adv
         for item in self._digits[len(text):]:
             self.itemconfigure(item, state="hidden")
@@ -377,12 +396,12 @@ class Tile(tk.Canvas):
         self.t, self.label_text, self.bw = theme, label, width
         g = theme.gfx
         super().__init__(parent, width=g.px(width), height=g.px(62), bg=bg, highlightthickness=0, bd=0)
-        self._photo = g.photo(g.panel(g.px(width), g.px(62), 13, "#191c25", "#13151b", 0.09))
+        self._photo = g.photo(g.panel(g.px(width), g.px(62), 13, *theme.tile_colors, 0.09))
         self.create_image(0, 0, anchor="nw", image=self._photo)
-        cap = self.create_text(g.px(13), g.px(12), anchor="nw", text=label.upper(), fill=TEXT_DIM, font=theme.font("semibold", 9))
+        cap = self.create_text(g.px(13), g.px(12), anchor="nw", text=label.upper(), fill=theme.tile_dim, font=theme.font("semibold", 9))
         if self.bbox(cap)[2] > g.px(width) - g.px(6) and label in TILE_SHORT:      # a narrow tile (small Size): the short label
             self.itemconfigure(cap, text=TILE_SHORT[label].upper())
-        self._v = self.create_text(g.px(13), g.px(29), anchor="nw", text="—", fill=TEXT, font=theme.font("bold", 17))
+        self._v = self.create_text(g.px(13), g.px(29), anchor="nw", text="—", fill=theme.tile_text, font=theme.font("bold", 17))
 
     def set(self, value):
         if self.itemcget(self._v, "text") != value:
@@ -409,15 +428,16 @@ class Details(tk.Canvas):
         g = theme.gfx
         h = 14 + self.ROW * len(labels)
         super().__init__(parent, width=g.px(INNER), height=g.px(h), bg=bg, highlightthickness=0, bd=0)
-        self._photo = g.photo(g.panel(g.px(INNER), g.px(h), 14, "#191c25", "#13151b", 0.09))
+        self._photo = g.photo(g.panel(g.px(INNER), g.px(h), 14, *theme.tile_colors, 0.09))
         self.create_image(0, 0, anchor="nw", image=self._photo)
         self._vals = {}
         for i, name in enumerate(labels):
             y = g.px(7 + i * self.ROW + self.ROW / 2)
-            self.create_text(g.px(16), y, anchor="w", text=name, fill=TEXT_DIM, font=theme.font("regular", 12))
-            self._vals[name] = self.create_text(g.px(INNER - 16), y, anchor="e", text="—", fill=TEXT, font=theme.font("bold", 12.5))
+            self.create_text(g.px(16), y, anchor="w", text=name, fill=theme.tile_dim, font=theme.font("regular", 12))
+            self._vals[name] = self.create_text(g.px(INNER - 16), y, anchor="e", text="—", fill=theme.tile_text, font=theme.font("bold", 12.5))
             if i:
-                self.create_line(g.px(14), g.px(7 + i * self.ROW), g.px(INNER - 14), g.px(7 + i * self.ROW), fill="#232733")
+                self.create_line(g.px(14), g.px(7 + i * self.ROW), g.px(INNER - 14), g.px(7 + i * self.ROW),
+                                 fill="#c5c2b7" if theme.discreet else "#232733")
 
     def set(self, name, value):
         value = self._fit(name, value)
@@ -449,7 +469,8 @@ class Toggle(tk.Canvas):
         self._photo = None
         for ev in ("<Button-1>", "<space>"):
             self.bind(ev, lambda e: self.toggle())
-        self.bind("<FocusIn>", lambda e: self.itemconfigure(self._lbl, fill=TEXT))
+        self._label_colors = (theme.tile_text, theme.tile_dim) if bg == theme.shell else (TEXT, TEXT_DIM)
+        self.bind("<FocusIn>", lambda e: self.itemconfigure(self._lbl, fill=self._label_colors[0]))
         self.bind("<FocusOut>", lambda e: self._paint())
         self._paint()
 
@@ -467,7 +488,7 @@ class Toggle(tk.Canvas):
         base.alpha_composite(knob.resize((w, h), Image.LANCZOS))
         self._photo = g.photo(base)
         self.itemconfigure(self._img, image=self._photo)
-        self.itemconfigure(self._lbl, fill=TEXT if self.on else TEXT_DIM)
+        self.itemconfigure(self._lbl, fill=self._label_colors[0 if self.on else 1])
 
     def toggle(self):
         self.set(not self.on)
@@ -486,7 +507,8 @@ class Message(tk.Label):
     """The line of guidance at the bottom."""
 
     def __init__(self, parent, theme, bg=INK):
-        super().__init__(parent, text="", bg=bg, fg=TEXT_FAINT, font=theme.font("regular", 11), justify="left", anchor="w")
+        super().__init__(parent, text="", bg=bg, fg=theme.tile_dim if theme.discreet else TEXT_FAINT,
+                         font=theme.font("regular", 11), justify="left", anchor="w")
 
     def set(self, text, wrap):
         if self.cget("text") != text or str(self.cget("wraplength")) != str(wrap):
@@ -558,7 +580,8 @@ class Strip(tk.Frame):
         if wide:
             self.start_btn = Button(c, theme, text="Start", icon="play", kind="primary", width=104, height=34, radius=11, size=12,
                                     weight="bold", command=cb["start"], bg=bg)
-            c.create_window(right - g.px(17 + 36 + 8 + 52), mid, anchor="center", window=self.start_btn)
+            offset = 36 + 36 + 8 + 8 + 52 if theme.discreet else 17 + 36 + 8 + 52
+            c.create_window(right - g.px(offset), mid, anchor="center", window=self.start_btn)
         else:
             self.start_btn = Button(c, theme, icon="play", kind="primary", width=34, height=34, radius=11, command=cb["start"],
                                     tip="Start / Pause", bg=bg)
@@ -711,7 +734,7 @@ class MainView(tk.Frame):
         self.t, self.cb, g = theme, cb, theme.gfx
         self.columnconfigure(0, weight=1, minsize=g.px(W))
         pad = lambda a=0, b=0: (g.px(a), g.px(b))
-        self.compact, self.shape, self.strips, self._last = False, "square", {}, {}
+        self.compact, self.shape, self.strips, self.last_display = False, "square", {}, {}
 
         head = self.head = tk.Frame(self, bg=bg)
         head.grid(row=0, column=0, sticky="we", padx=g.px(SIDE), pady=pad(14, 10))
@@ -720,6 +743,11 @@ class MainView(tk.Frame):
         self.pill.grid(row=0, column=0, sticky="w")
         icons = tk.Frame(head, bg=bg)
         icons.grid(row=0, column=1, sticky="e")
+        if "discreet" in cb:
+            sun = Button(icons, theme, icon="sun-filled" if theme.discreet else "sun", kind="ghost",
+                         width=34, height=34, radius=10, command=cb["discreet"], bg=bg,
+                         tip="Turn Discreet Mode off" if theme.discreet else "Turn Discreet Mode on")
+            sun.pack(side="left", padx=(2, 0))
         self.settings_btn = Button(icons, theme, icon="gear", kind="ghost", width=34, height=34, radius=10, command=cb["settings"], tip="Settings", bg=bg)
         self.compact_btn = Button(icons, theme, icon="shrink", kind="ghost", width=34, height=34, radius=10, command=cb["compact"], tip="Compact mode", bg=bg)
         self.log_btn = Button(icons, theme, icon="list", kind="ghost", width=34, height=34, radius=10, command=cb["log"], tip="Open the log", bg=bg)
@@ -793,9 +821,9 @@ class MainView(tk.Frame):
             self.pill.set(m["state"], m.get("state_text", ""))
         if "message" in m:
             self.message.set(m["message"], self.t.px(INNER - 6))
+        self.last_display.update(m)
         strip = {k: v for k, v in m.items() if k in STRIP_KEYS}
         if strip:
-            self._last.update(strip)
             for st in self.strips.values():
                 st.show(**strip)
 
@@ -816,7 +844,7 @@ class MainView(tk.Frame):
     def _strip(self, shape):
         if shape not in self.strips:
             st = self.strips[shape] = Strip(self, self.t, self.cb, shape, self["bg"])
-            st.show(**self._last)
+            st.show(**{k: v for k, v in self.last_display.items() if k in STRIP_KEYS})
             if getattr(self, "_start", None):
                 st.set_start(*self._start)
         return self.strips[shape]

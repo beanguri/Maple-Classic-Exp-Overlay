@@ -234,6 +234,12 @@ class Gfx:
             elif name == "grow":
                 line((15, 3), (21, 3), (21, 9)); line((9, 21), (3, 21), (3, 15))
                 line((21, 3), (14, 10)); line((3, 21), (10, 14))
+            elif name in ("sun", "sun-filled"):
+                d.ellipse((8*u, 8*u, 16*u, 16*u), outline=255, width=lw,
+                          fill=255 if name == "sun-filled" else None)
+                for i in range(8):
+                    x, y = math.cos(i * math.pi / 4), math.sin(i * math.pi / 4)
+                    line((12 + 7*x, 12 + 7*y), (12 + 10*x, 12 + 10*y))
             elif name == "gear":
                 d.ellipse((5 * u, 5 * u, 19 * u, 19 * u), fill=255)
                 for i in range(8):
