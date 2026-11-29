@@ -626,6 +626,29 @@ farm(log, 0, 310)
 check("a damaged log isn't taken for a backup (it has its own copy)",
       not (folder / "backups").exists() and len(list(folder.glob("exp_log.damaged-*.json"))) == 1)
 
+# A Rename must survive the log reader's name validation on the next save or restart.
+log, path = new_log()
+farm(log, 0, 310)
+log.set_note(log.entries, "Keep this note")
+long_name = "a" * 200
+log.rename(log.entries[0], long_name)
+log = m.AutoLog(15, path, path.with_suffix(".txt"))
+check("a 200-character map name round-trips with its note",
+      log.entries[0]["map"] == long_name and m.note_of(log.entries[0]) == "Keep this note")
+before_rename = path.read_bytes()
+try:
+    log.rename(log.entries[0], long_name + "b")
+except ValueError:
+    pass
+check("a longer Rename leaves the original log and aliases intact",
+      path.read_bytes() == before_rename and log.entries[0]["map"] == long_name)
+old_log = json.loads(before_rename)
+old_log["aliases"]["Other Map"] = long_name + "b"
+path.write_text(json.dumps(old_log), encoding="utf-8")
+log = m.AutoLog(15, path, path.with_suffix(".txt"))
+check("an oversized alias saved by an older version leaves future runs under their original map",
+      log.canonical("Other Map") == "Other Map" and log.canonical("Rocky Road II") == long_name)
+
 # ---- damaged files
 folder = Path(tempfile.mkdtemp())
 (folder / "log.json").write_text('{"entries": [{"date": "2026-10-1', encoding="utf-8")   # cut off
