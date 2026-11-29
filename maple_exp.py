@@ -63,6 +63,7 @@ import potions
 import report
 import shadow
 import ui_layout
+import ui_discreet
 from platforms import create_platform, hotkey_text, parse_hotkey
 from report import Health, Recent
 from ui_gfx import INK, TEXT_DIM
@@ -137,7 +138,7 @@ LEVEL_FAILS_FOR_FALLBACK = 3    # badge reads that failed in a row before typing
 MAX_COORD = 100_000        # a screen position or size in the settings; more is a hand-edit gone wrong
 DEFAULTS = {"gap_seconds": 15, "transparency": 0, "topmost": True,
             "check_updates": True, "skip_version": "", "ui_scale": 100, "compact": False, "hotkeys_on": True,
-            "details": False, "compact_shape": "square", "seen_version": "",
+            "details": False, "compact_shape": "square", "seen_version": "", "discreet_mode": False,
             "potions_on": True, "potion_prices": {}, "shadow_reader": True, "no_reset": False}
 SHAPE_LABELS = {"square": "Square", "wide": "Wide", "bar": "Bar"}
 SHAPE_BLURBS = {"square": "The narrow card: the big number, the level bar and Start/Pause.",
@@ -4721,7 +4722,7 @@ class App:
         self._build_view()
         self._show_skip_log()
         for delay in (0, 150, 800):                        # (Windows can reset it while the window is first shown)
-            root.after(delay, lambda: PLATFORM.style_window(root, INK, TEXT_DIM))
+            root.after(delay, self._style_title)
 
         self._build_log_panel()
         if self.cfg["compact"]:
@@ -4748,17 +4749,23 @@ class App:
     def _build_view(self):
         """(Re)builds the main window at the current size: it's drawn smoothly for each screen's scaling
         and for Settings > Size, so a new size means new pictures."""
-        if getattr(self, "view", None):
+        previous = getattr(self, "view", None)
+        if previous:
             self.view.destroy()
-        self.theme = Theme(self.root, self._px_per_pt * 0.75, ASSETS / "fonts", self._own_fonts, PLATFORM.font)
+        self.theme = Theme(self.root, self._px_per_pt * 0.75, ASSETS / "fonts", self._own_fonts, PLATFORM.font,
+                           discreet=PLATFORM.name == "Windows" and self.cfg["discreet_mode"])
+        self.root.configure(bg=self.theme.shell)
         callbacks = dict(settings=self.open_settings, compact=lambda: self.set_compact(not self.compact),
                          log=self.toggle_log, start=self.toggle, reset=self.reset, logging=self._logging_clicked,
                          best=self.open_best_maps, menu=self._open_menu, details=self._details_changed,
                          no_reset=self.set_no_reset)
-        self.view = self.main = MainView(self.root, self.theme, callbacks, details=bool(self.cfg.get("details")))
+        self.view = self.main = MainView(self.root, self.theme, callbacks, details=bool(self.cfg.get("details")),
+                                         bg=self.theme.shell)
         self.view.grid(row=0, column=0, sticky="n")
         if self.compact:
             self.view.set_compact(True, self.cfg["compact_shape"])
+        if previous:
+            self.view.show(**previous.last_display)
         self._set_start(self._start_text)
         self.view.log_btn.set(kind="secondary" if self.log_open else "ghost")
         self.view.show(message=self.status.get())
@@ -4769,7 +4776,13 @@ class App:
         """The title bar in the overlay's colours. (Windows resets it when the frame changes, e.g. when the
         log opens or it goes compact, so this runs again a moment after.)"""
         for delay in (30, 300):
-            self.root.after(delay, lambda: PLATFORM.style_window(self.root, INK, TEXT_DIM))
+            self.root.after(delay, self._style_title)
+
+    def _style_title(self):
+        if self.theme.discreet:
+            PLATFORM.style_window(self.root, "#526e83", "#ffffff")
+        else:
+            PLATFORM.style_window(self.root, INK, TEXT_DIM)
 
     def _details_changed(self, is_open):
         self.cfg["details"] = is_open
@@ -4787,8 +4800,8 @@ class App:
     # ---- log panel
     def _build_log_panel(self):
         p = self.log_panel = tk.Frame(self.root, bg=BG)
-        tk.Label(p, text="EXP log", bg=BG, fg=FG, font=self.fonts["title"]).grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(2, 0))
+        self.log_title = tk.Label(p, text="EXP log", bg=BG, fg=FG, font=self.fonts["title"])
+        self.log_title.grid(row=0, column=0, columnspan=2, sticky="w", pady=(2, 0))
         self.log_status = tk.StringVar()
         tk.Label(p, textvariable=self.log_status, bg=BG, fg=DIM, font=self.fonts["text"],
                  justify="left", anchor="w").grid(row=1, column=0, columnspan=2, sticky="we", pady=(2, 10))
@@ -4804,8 +4817,6 @@ class App:
                         font=cell, rowheight=int(cell.metrics("linespace") * 1.8), borderwidth=0)
         style.configure("Log.Treeview.Heading", background=BG, foreground=DIM, relief="flat",
                         borderwidth=0, font=self.fonts["caps"], padding=(0, 6))
-        style.map("Log.Treeview", background=[("selected", SELECT)], foreground=[("selected", ACCENT)])
-        style.map("Log.Treeview.Heading", background=[("active", BG)])
         # (key, title, widest usual value, alignment): starting widths are measured in the
         # real font, so nothing is cut off at any screen scaling.
         columns = (("date", "Date", "Sep 30", "w"), ("map", "Map", "The Swamp of Despair II", "w"),
@@ -4830,9 +4841,6 @@ class App:
                 width = max(saved[key], width) if key == "party" else saved[key]
             tree.heading(key, text=title, anchor=anchor)
             tree.column(key, width=width, minwidth=pad, anchor=anchor, stretch=False)
-        tree.tag_configure("odd", background=LIST_BG2)
-        tree.tag_configure("part", background=LIST_PART, foreground="#b3b8c0")   # one party size
-        tree.tag_configure("edited", foreground="#6b7079")      # changed outside the tracker
         tree.grid(row=2, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(p, orient="vertical", command=tree.yview, style="Dark.Vertical.TScrollbar")
         scroll.grid(row=2, column=1, sticky="ns")
@@ -4869,6 +4877,33 @@ class App:
         tree.bind("<Button-1>", self._log_click)
         tree.bind("<<TreeviewOpen>>", lambda e: tree.after_idle(self._sync_group, tree.focus()))
         tree.bind("<<TreeviewClose>>", lambda e: tree.after_idle(self._sync_group, tree.focus()))
+        self._style_log()
+
+    def _style_log(self):
+        """Recolour the existing log so toggling the skin preserves selection, notes and column widths."""
+        classic = self.theme.discreet
+        shell, text = self.theme.shell, self.theme.tile_text
+        dim = self.theme.tile_dim if classic else DIM
+        paper = "#f7f5ed" if classic else LIST_BG
+        selected = "#406781" if classic else SELECT
+        self.log_panel.configure(bg=shell)
+        self.note_title.master.configure(bg=shell)
+        for widget in (*self.log_panel.winfo_children(), self.note_title):
+            if isinstance(widget, tk.Label):
+                widget.configure(bg=shell, fg=text if widget is self.log_title else dim)
+        self.note_text.configure(bg=self._note_bg(str(self.note_text["state"]) == "disabled"), fg=text, insertbackground=text,
+                                 highlightbackground="#899dab" if classic else LINE,
+                                 highlightcolor=selected if classic else ACCENT)
+        style = ttk.Style(self.root)
+        style.configure("Log.Treeview", background=paper, fieldbackground=paper, foreground=text)
+        style.configure("Log.Treeview.Heading", background=shell, foreground=dim)
+        style.map("Log.Treeview", background=[("selected", selected)],
+                  foreground=[("selected", "#ffffff" if classic else ACCENT)])
+        style.map("Log.Treeview.Heading", background=[("active", shell)])
+        self.log_tree.tag_configure("odd", background="#e7e3d8" if classic else LIST_BG2)
+        self.log_tree.tag_configure("part", background="#e3ebee" if classic else LIST_PART,
+                                    foreground=dim if classic else "#b3b8c0")
+        self.log_tree.tag_configure("edited", foreground="#5d5550" if classic else "#6b7079")
         self.shown, self.groups, self.open_groups = {}, {}, set()
         self._fill_log()
 
@@ -5067,6 +5102,11 @@ class App:
     def _selected_key(self):
         return self._selected_entries()[0]
 
+    def _note_bg(self, disabled):
+        if self.theme.discreet:
+            return "#e3ebee" if disabled else "#f7f5ed"
+        return LIST_PART if disabled else LIST_BG
+
     def _note_show(self, key, entries=None):
         """Puts the selected line's note in the box (or empties it, with nothing selected)."""
         t = self.note_text
@@ -5079,14 +5119,14 @@ class App:
         if key is None:
             self._note_label = ""
             self.note_title.config(text="Notes: click a line to write one (they stay on this PC).")
-            t.config(state="disabled", bg=LIST_PART)
+            t.config(state="disabled", bg=self._note_bg(True))
         else:
             first, party = entries[0], entries[0].get("party")
             where = f"{log_row(first)[0]} \u00b7 {first['map']}" + (f" \u00b7 {party}ppl" if len(entries) == 1 and party and party > 1 else "")
             self._note_label = f"Note for {where} (kept on this PC only)"
             self.note_title.config(text=self._note_label)
             t.insert("1.0", notes_of(entries))
-            t.config(bg=LIST_BG)
+            t.config(bg=self._note_bg(False))
         t.edit_reset()
         t.edit_modified(False)
 
@@ -5338,6 +5378,17 @@ class App:
             anchor="w", pady=(px(4), 0))
 
         self._section(body, "Window")
+        if PLATFORM.name == "Windows":
+            discreet = tk.BooleanVar(value=self.theme.discreet)
+            self._switch(body, "Discreet Mode (classic game HUD)", discreet).pack(anchor="w", pady=(0, px(8)))
+
+            def change_skin(*_):
+                self.cfg["discreet_mode"] = discreet.get()
+                self._build_view()
+                self._style_log()
+                self._style_frame()
+                save_config(self.cfg)
+            discreet.trace_add("write", change_skin)
         transparency = tk.IntVar(value=int(self.cfg["transparency"]))
         line = tk.Frame(body, bg=BG)
         line.pack(fill="x")

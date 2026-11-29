@@ -86,6 +86,7 @@ Click the **log icon** (top left, next to the status pill) to open the log. It's
 
 ## Settings (⚙)
 
+- **Discreet Mode (Windows).** Gives the overlay and its log the look of the classic game HUD, with silver frames, inventory colours and the EXP bar's pixel digits. Switch it on or off in **Settings → Window** while tracking. It works with all three compact shapes.
 - **Pause tracking after no EXP for...** How long you can go without EXP before it pauses by itself. This also restarts the log's 5-minute timer. The default is 15 seconds.
 - **Window transparency.** Makes the overlay see-through, up to 40%. (More and it could fade out of sight, with Settings in it.)
 - **Size.** Makes the text and the whole window smaller or bigger, from 60% to 200%. The smallest text stops at a readable size, so it never gets too small to read. It's sized for each screen, so a window moved to a screen with different Windows scaling (like a 5K and a 1440p screen) looks the same size on both. If a Size would make the window too big for its screen, the biggest that fits is used there, and Settings says so.
